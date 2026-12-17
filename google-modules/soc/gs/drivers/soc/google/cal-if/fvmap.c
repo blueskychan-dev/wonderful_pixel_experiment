@@ -5,11 +5,13 @@
 #include <linux/debugfs.h>
 #include <linux/uaccess.h>
 #include <linux/kobject.h>
+#include <linux/mutex.h>
 #include <linux/sysfs.h>
 #include <linux/wonderful_ctl.h>
 #include <soc/google/cal-if.h>
 #include <linux/module.h>
 
+#include "acpm_dvfs.h"
 #include "fvmap.h"
 #include "cmucal.h"
 #include "vclk.h"
@@ -19,6 +21,8 @@
 #define STEP_UV			(6250)
 #define FVMAP_MARGIN_MIN_UV	(-100000)
 #define FVMAP_MARGIN_MAX_UV	(50000)
+
+static DEFINE_MUTEX(wonderful_fvmap_lock);
 
 void __iomem *fvmap_base;
 void __iomem *sram_fvmap_base;
@@ -366,14 +370,19 @@ static ssize_t wonderful_fvmap_get_all_margins(char *buf, size_t size)
 static int wonderful_fvmap_set_margin(const char *domain, int val, int *actual)
 {
 	enum margin_id id = wonderful_find_domain(domain);
+	int ret;
 
 	if (id >= MARGIN_MAX || !margin_table[id])
 		return -EINVAL;
 
 	/*
-	 * ACPM treats values in [-100, 100] as a percentage margin and larger
-	 * magnitudes as microvolts. Enforce microvolt steps here so a small
-	 * typo cannot trigger an unintended percentage drop.
+	 * Enforce microvolt steps aligned to the S2MPG14/15 6.25 mV PMIC
+	 * step size so a small value cannot trigger ACPM percentage mode.
+	 * Forward via exynos_acpm_set_volt_margin() and check ACPM's reply:
+	 * production Tensor G4 ACPM firmware rejects MARGIN_REQ with
+	 * "rej-margin-cmd" (ret = 1) and hardware-protects sram_fvmap_base
+	 * read-only against AP writes. Return -EOPNOTSUPP honestly instead
+	 * of silently pretending the margin took effect.
 	 */
 	if (val < FVMAP_MARGIN_MIN_UV || val > FVMAP_MARGIN_MAX_UV)
 		return -EINVAL;
@@ -381,8 +390,17 @@ static int wonderful_fvmap_set_margin(const char *domain, int val, int *actual)
 		return -EINVAL;
 
 	val = (val / STEP_UV) * STEP_UV;
+
+	mutex_lock(&wonderful_fvmap_lock);
+	ret = exynos_acpm_set_volt_margin(id | ACPM_VCLK_TYPE, val);
+	if (ret) {
+		mutex_unlock(&wonderful_fvmap_lock);
+		return -EOPNOTSUPP;
+	}
+
 	*margin_table[id] = val;
-	cal_dfs_set_volt_margin(id | ACPM_VCLK_TYPE, val);
+	mutex_unlock(&wonderful_fvmap_lock);
+
 	if (actual)
 		*actual = val;
 
@@ -413,6 +431,7 @@ static ssize_t wonderful_fvmap_get_fv_table(const char *domain,
 	boot_tbl = fvmap_base + hdr[id].o_ratevolt;
 	sram_tbl = sram_fvmap_base + hdr[id].o_ratevolt;
 
+	mutex_lock(&wonderful_fvmap_lock);
 	len += scnprintf(buf + len, size - len, "min_khz=%u max_khz=%u margin_uv=%d\n",
 			 vclk_get_min_freq(vclk_id),
 			 vclk_get_max_freq(vclk_id),
@@ -426,6 +445,7 @@ static ssize_t wonderful_fvmap_get_fv_table(const char *domain,
 				 boot_tbl->table[j].volt,
 				 sram_volt);
 	}
+	mutex_unlock(&wonderful_fvmap_lock);
 
 	return len;
 }
