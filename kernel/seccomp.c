@@ -410,16 +410,24 @@ static u32 seccomp_run_filters(const struct seccomp_data *sd,
 	if (WARN_ON(f == NULL))
 		return SECCOMP_RET_KILL_PROCESS;
 
-	if (seccomp_cache_check_allow(f, sd))
-		return SECCOMP_RET_ALLOW;
-
 	/*
 	 * All filters in the list are evaluated and the lowest BPF return
 	 * value always takes priority (ignoring the DATA).
+	 *
+	 * Each filter's allow bitmap is cumulative across itself and all of
+	 * its ancestors, so hitting a cached allow at any node guarantees
+	 * every remaining ancestor filter returns SECCOMP_RET_ALLOW and cannot
+	 * produce a lower action than @ret. This keeps parent filters (such as
+	 * Android's Zygote filter) O(1) even when an app stacks an IP-based
+	 * trap filter on top.
 	 */
 	for (; f; f = f->prev) {
-		u32 cur_ret = bpf_prog_run_pin_on_cpu(f->prog, sd);
+		u32 cur_ret;
 
+		if (seccomp_cache_check_allow(f, sd))
+			break;
+
+		cur_ret = bpf_prog_run_pin_on_cpu(f->prog, sd);
 		if (ACTION_ONLY(cur_ret) < ACTION_ONLY(ret)) {
 			ret = cur_ret;
 			*match = f;
