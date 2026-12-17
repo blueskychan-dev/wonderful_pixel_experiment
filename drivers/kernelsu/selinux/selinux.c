@@ -7,75 +7,8 @@
 #include "ksu.h"
 #include "infra/symbol_resolver.h"
 
-#ifdef CONFIG_ANDROID
 #define ksu_security_secid_to_secctx security_secid_to_secctx
 #define ksu_security_release_secctx security_release_secctx
-#else
-int ksu_security_secctx_to_secid(const char *secdata, u32 seclen, u32 *secid)
-{
-    static int (*real_func)(const char *, u32, u32 *) = NULL;
-    if (!real_func) {
-        real_func = (void *)find_kernel_symbol_exact("security_secctx_to_secid");
-        if (!real_func) pr_warn_once("KernelSU: failed to resolve security_secctx_to_secid\n");
-    }
-    if (real_func) {
-        return real_func(secdata, seclen, secid);
-    }
-    return -1;
-}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0)
-static int ksu_security_secid_to_secctx(u32 secid, struct lsm_context *cp)
-{
-    static int (*real_func)(u32, struct lsm_context *) = NULL;
-    if (!real_func) {
-        real_func = (void *)find_kernel_symbol_exact("security_secid_to_secctx");
-        if (!real_func) pr_warn_once("KernelSU: failed to resolve security_secid_to_secctx\n");
-    }
-    if (real_func) {
-        return real_func(secid, cp);
-    }
-    return -1;
-}
-
-static void ksu_security_release_secctx(struct lsm_context *cp)
-{
-    static void (*real_func)(struct lsm_context *) = NULL;
-    if (!real_func) {
-        real_func = (void *)find_kernel_symbol_exact("security_release_secctx");
-        if (!real_func) pr_warn_once("KernelSU: failed to resolve security_release_secctx\n");
-    }
-    if (real_func) {
-        real_func(cp);
-    }
-}
-#else
-static int ksu_security_secid_to_secctx(u32 secid, char **secdata, u32 *seclen)
-{
-    static int (*real_func)(u32, char **, u32 *) = NULL;
-    if (!real_func) {
-        real_func = (void *)find_kernel_symbol_exact("security_secid_to_secctx");
-        if (!real_func) pr_warn_once("KernelSU: failed to resolve security_secid_to_secctx\n");
-    }
-    if (real_func) {
-        return real_func(secid, secdata, seclen);
-    }
-    return -1;
-}
-
-static void ksu_security_release_secctx(char *secdata, u32 seclen)
-{
-    static void (*real_func)(char *, u32) = NULL;
-    if (!real_func) {
-        real_func = (void *)find_kernel_symbol_exact("security_release_secctx");
-        if (!real_func) pr_warn_once("KernelSU: failed to resolve security_release_secctx\n");
-    }
-    if (real_func) {
-        real_func(secdata, seclen);
-    }
-}
-#endif
-#endif
 
 /*
  * Cached SID values for frequently checked contexts.

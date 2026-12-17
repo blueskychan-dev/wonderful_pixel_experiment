@@ -56,8 +56,7 @@ static int do_get_info(void __user *arg)
     if (is_manager()) {
         cmd.flags |= KSU_GET_INFO_FLAG_MANAGER;
     }
-    // A late load never sees PID 1's selinux_setup, so preinit cannot run.
-    if (ksu_preinit_enabled_param()) {
+    if (KERNEL_SU_UAPI_VERSION >= 6 && ksu_preinit_enabled_param()) {
         cmd.flags |= KSU_GET_INFO_FLAG_PREINIT;
     }
     cmd.features = KSU_FEATURE_MAX;

@@ -8,8 +8,10 @@
 #include <linux/rculist.h>
 #include <linux/task_work.h>
 #include <linux/version.h>
+#include <linux/cred.h>
 #include <linux/susfs.h>
 #include "klog.h" // IWYU pragma: keep
+#include "ksu.h"
 #include "manager/throne_tracker.h"
 
 #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
@@ -116,7 +118,10 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
 
 static int watch_one_dir(struct watch_dir *wd)
 {
+	const struct cred *old_cred = ksu_cred ? override_creds(ksu_cred) : NULL;
 	int ret = kern_path(wd->path, LOOKUP_FOLLOW, &wd->kpath);
+	if (old_cred)
+		revert_creds(old_cred);
 	if (ret) {
 		pr_info("path not ready: %s (%d)\n", wd->path, ret);
 		return ret;

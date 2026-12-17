@@ -147,7 +147,7 @@ $(eval KSU_VERSION=$(shell expr 30000 + $(KSU_GIT_VERSION)))
 $(info -- KernelSU-Next version: $(KSU_VERSION))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
 else
-KSU_VERSION_FALLBACK := 33766
+KSU_VERSION_FALLBACK := 33355
 $(info -- KernelSU-Next version (in-tree): $(KSU_VERSION_FALLBACK))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION_FALLBACK)
 endif
