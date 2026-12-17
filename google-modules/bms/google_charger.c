@@ -4412,11 +4412,58 @@ static ssize_t charge_stats_store(struct device *dev,
 	return count;
 }
 
+static ssize_t bypass_charging_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	int active = 0;
+
+	if (!chg_drv->msc_fcc_votable)
+		chg_find_votables(chg_drv);
+
+	if (chg_drv->msc_fcc_votable)
+		active = gvotable_get_int_vote(chg_drv->msc_fcc_votable,
+					       "WONDERFUL_BYPASS") == 0;
+
+	return sysfs_emit(buf, "%d\n", active);
+}
+
+static ssize_t bypass_charging_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	bool enable;
+	int rc;
+
+	if (kstrtobool(buf, &enable))
+		return -EINVAL;
+
+	if (!chg_drv->msc_fcc_votable && chg_find_votables(chg_drv) < 0)
+		return -EAGAIN;
+
+	rc = gvotable_cast_int_vote(chg_drv->msc_fcc_votable,
+				    "WONDERFUL_BYPASS", 0, enable);
+	if (rc < 0)
+		return rc;
+
+	if (chg_drv->chg_psy)
+		power_supply_changed(chg_drv->chg_psy);
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(bypass_charging);
+
 static DEVICE_ATTR_RW(charge_stats);
 
 static int chg_init_fs(struct chg_drv *chg_drv)
 {
 	int ret;
+
+	ret = device_create_file(chg_drv->device, &dev_attr_bypass_charging);
+	if (ret != 0)
+		pr_warn("Failed to create bypass_charging file, ret=%d\n", ret);
 
 	ret = device_create_file(chg_drv->device, &dev_attr_charge_stop_level);
 	if (ret != 0) {
