@@ -4412,6 +4412,13 @@ static ssize_t charge_stats_store(struct device *dev,
 	return count;
 }
 
+static struct gvotable_election *chg_get_dc_fcc_votable(struct chg_drv *chg_drv)
+{
+	if (!chg_drv->dc_fcc_votable)
+		chg_drv->dc_fcc_votable = gvotable_election_get_handle("DC_FCC");
+	return chg_drv->dc_fcc_votable;
+}
+
 static ssize_t bypass_charging_show(struct device *dev,
 				    struct device_attribute *attr, char *buf)
 {
@@ -4433,6 +4440,7 @@ static ssize_t bypass_charging_store(struct device *dev,
 				     const char *buf, size_t count)
 {
 	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	struct gvotable_election *dc_fcc;
 	bool enable;
 	int rc;
 
@@ -4447,6 +4455,10 @@ static ssize_t bypass_charging_store(struct device *dev,
 	if (rc < 0)
 		return rc;
 
+	dc_fcc = chg_get_dc_fcc_votable(chg_drv);
+	if (dc_fcc && dc_fcc != chg_drv->msc_fcc_votable)
+		gvotable_cast_int_vote(dc_fcc, "WONDERFUL_BYPASS", 0, enable);
+
 	if (chg_drv->chg_psy)
 		power_supply_changed(chg_drv->chg_psy);
 
@@ -4454,6 +4466,104 @@ static ssize_t bypass_charging_store(struct device *dev,
 }
 
 static DEVICE_ATTR_RW(bypass_charging);
+
+static ssize_t charge_current_limit_ma_show(struct device *dev,
+					    struct device_attribute *attr,
+					    char *buf)
+{
+	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	int ua = -1;
+
+	if (!chg_drv->msc_fcc_votable)
+		chg_find_votables(chg_drv);
+
+	if (chg_drv->msc_fcc_votable)
+		ua = gvotable_get_int_vote(chg_drv->msc_fcc_votable,
+					   "WONDERFUL_LIMIT");
+
+	return sysfs_emit(buf, "%d\n", ua > 0 ? ua / 1000 : 0);
+}
+
+static ssize_t charge_current_limit_ma_store(struct device *dev,
+					     struct device_attribute *attr,
+					     const char *buf, size_t count)
+{
+	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	struct gvotable_election *dc_fcc;
+	int ma, rc;
+
+	if (kstrtoint(buf, 0, &ma))
+		return -EINVAL;
+
+	if (ma != 0 && (ma < 500 || ma > 9000))
+		return -EINVAL;
+
+	if (!chg_drv->msc_fcc_votable && chg_find_votables(chg_drv) < 0)
+		return -EAGAIN;
+
+	rc = gvotable_cast_int_vote(chg_drv->msc_fcc_votable,
+				    "WONDERFUL_LIMIT", ma * 1000, ma > 0);
+	if (rc < 0)
+		return rc;
+
+	dc_fcc = chg_get_dc_fcc_votable(chg_drv);
+	if (dc_fcc && dc_fcc != chg_drv->msc_fcc_votable)
+		gvotable_cast_int_vote(dc_fcc, "WONDERFUL_LIMIT",
+				       ma * 1000, ma > 0);
+
+	if (chg_drv->chg_psy)
+		power_supply_changed(chg_drv->chg_psy);
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(charge_current_limit_ma);
+
+static ssize_t charge_voltage_limit_mv_show(struct device *dev,
+					    struct device_attribute *attr,
+					    char *buf)
+{
+	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	int uv = -1;
+
+	if (!chg_drv->msc_fv_votable)
+		chg_find_votables(chg_drv);
+
+	if (chg_drv->msc_fv_votable)
+		uv = gvotable_get_int_vote(chg_drv->msc_fv_votable,
+					   "WONDERFUL_FV");
+
+	return sysfs_emit(buf, "%d\n", uv > 0 ? uv / 1000 : 0);
+}
+
+static ssize_t charge_voltage_limit_mv_store(struct device *dev,
+					     struct device_attribute *attr,
+					     const char *buf, size_t count)
+{
+	struct chg_drv *chg_drv = dev_get_drvdata(dev);
+	int mv, rc;
+
+	if (kstrtoint(buf, 0, &mv))
+		return -EINVAL;
+
+	if (mv != 0 && (mv < 3800 || mv > 4450))
+		return -EINVAL;
+
+	if (!chg_drv->msc_fv_votable && chg_find_votables(chg_drv) < 0)
+		return -EAGAIN;
+
+	rc = gvotable_cast_int_vote(chg_drv->msc_fv_votable,
+				    "WONDERFUL_FV", mv * 1000, mv > 0);
+	if (rc < 0)
+		return rc;
+
+	if (chg_drv->chg_psy)
+		power_supply_changed(chg_drv->chg_psy);
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(charge_voltage_limit_mv);
 
 static DEVICE_ATTR_RW(charge_stats);
 
@@ -4464,6 +4574,14 @@ static int chg_init_fs(struct chg_drv *chg_drv)
 	ret = device_create_file(chg_drv->device, &dev_attr_bypass_charging);
 	if (ret != 0)
 		pr_warn("Failed to create bypass_charging file, ret=%d\n", ret);
+
+	ret = device_create_file(chg_drv->device, &dev_attr_charge_current_limit_ma);
+	if (ret != 0)
+		pr_warn("Failed to create charge_current_limit_ma file, ret=%d\n", ret);
+
+	ret = device_create_file(chg_drv->device, &dev_attr_charge_voltage_limit_mv);
+	if (ret != 0)
+		pr_warn("Failed to create charge_voltage_limit_mv file, ret=%d\n", ret);
 
 	ret = device_create_file(chg_drv->device, &dev_attr_charge_stop_level);
 	if (ret != 0) {
