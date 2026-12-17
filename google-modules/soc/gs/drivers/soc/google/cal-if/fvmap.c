@@ -392,10 +392,31 @@ static int wonderful_fvmap_set_margin(const char *domain, int val, int *actual)
 	val = (val / STEP_UV) * STEP_UV;
 
 	mutex_lock(&wonderful_fvmap_lock);
-	ret = exynos_acpm_set_volt_margin(id | ACPM_VCLK_TYPE, val);
-	if (ret) {
-		mutex_unlock(&wonderful_fvmap_lock);
-		return -EOPNOTSUPP;
+	{
+		struct fvmap_header *hdr = fvmap_base;
+		struct rate_volt_header __iomem *sram_tbl = NULL;
+		u32 before_volt = 0, after_volt = 0;
+
+		if (fvmap_base && sram_fvmap_base &&
+		    id < cmucal_get_list_size(ACPM_VCLK_TYPE) &&
+		    hdr[id].num_of_lv > 0) {
+			sram_tbl = sram_fvmap_base + hdr[id].o_ratevolt;
+			before_volt = readl_relaxed(&sram_tbl->table[0].volt);
+		}
+
+		ret = exynos_acpm_set_volt_margin(id | ACPM_VCLK_TYPE, val);
+		if (ret) {
+			mutex_unlock(&wonderful_fvmap_lock);
+			return -EOPNOTSUPP;
+		}
+
+		if (sram_tbl && val != *margin_table[id]) {
+			after_volt = readl_relaxed(&sram_tbl->table[0].volt);
+			if (after_volt == before_volt) {
+				mutex_unlock(&wonderful_fvmap_lock);
+				return -EOPNOTSUPP;
+			}
+		}
 	}
 
 	*margin_table[id] = val;
