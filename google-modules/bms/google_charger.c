@@ -4465,7 +4465,8 @@ static ssize_t bypass_charging_store(struct device *dev,
 	return count;
 }
 
-static DEVICE_ATTR_RW(bypass_charging);
+static DEVICE_ATTR(bypass_charging, 0600, bypass_charging_show,
+		   bypass_charging_store);
 
 static ssize_t charge_current_limit_ma_show(struct device *dev,
 					    struct device_attribute *attr,
@@ -4517,7 +4518,8 @@ static ssize_t charge_current_limit_ma_store(struct device *dev,
 	return count;
 }
 
-static DEVICE_ATTR_RW(charge_current_limit_ma);
+static DEVICE_ATTR(charge_current_limit_ma, 0600, charge_current_limit_ma_show,
+		   charge_current_limit_ma_store);
 
 static ssize_t charge_voltage_limit_mv_show(struct device *dev,
 					    struct device_attribute *attr,
@@ -4563,7 +4565,8 @@ static ssize_t charge_voltage_limit_mv_store(struct device *dev,
 	return count;
 }
 
-static DEVICE_ATTR_RW(charge_voltage_limit_mv);
+static DEVICE_ATTR(charge_voltage_limit_mv, 0600, charge_voltage_limit_mv_show,
+		   charge_voltage_limit_mv_store);
 
 static DEVICE_ATTR_RW(charge_stats);
 

@@ -179,3 +179,4 @@ out/
 /out/
 /dist/
 /.wonderful/
+kernel/wonderful_build_info.h

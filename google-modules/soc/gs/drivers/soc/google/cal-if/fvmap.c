@@ -6,6 +6,7 @@
 #include <linux/uaccess.h>
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
+#include <linux/wonderful_ctl.h>
 #include <soc/google/cal-if.h>
 #include <linux/module.h>
 
@@ -297,35 +298,76 @@ DEFINE_INT_ATTRIBUTE(margin_mfc, MARGIN_MFC);
 DEFINE_INT_ATTRIBUTE(margin_disp, MARGIN_DISP);
 DEFINE_INT_ATTRIBUTE(margin_bw, MARGIN_BW);
 
-struct wonderful_margin_attr {
-	struct kobj_attribute attr;
+struct wonderful_domain_entry {
+	const char *name;
 	enum margin_id id;
 };
 
-static ssize_t wonderful_margin_show(struct kobject *kobj,
-				     struct kobj_attribute *attr, char *buf)
+static const struct wonderful_domain_entry wonderful_domains[] = {
+	{ "lit", MARGIN_LIT },
+	{ "mid", MARGIN_MID },
+	{ "big", MARGIN_BIG },
+	{ "dsu", MARGIN_DSU },
+	{ "bci", MARGIN_BCI },
+	{ "g3d", MARGIN_G3D },
+	{ "g3dl2", MARGIN_G3DL2 },
+	{ "mif", MARGIN_MIF },
+	{ "int", MARGIN_INT },
+	{ "tpu", MARGIN_TPU },
+	{ "disp", MARGIN_DISP },
+	{ "cam", MARGIN_CAM },
+	{ "intcam", MARGIN_INTCAM },
+	{ "tnr", MARGIN_TNR },
+	{ "mfc", MARGIN_MFC },
+	{ "bw", MARGIN_BW },
+};
+
+static enum margin_id wonderful_find_domain(const char *name)
 {
-	struct wonderful_margin_attr *mattr =
-		container_of(attr, struct wonderful_margin_attr, attr);
+	int i;
 
-	if (mattr->id >= MARGIN_MAX || !margin_table[mattr->id])
-		return -EINVAL;
-
-	return sysfs_emit(buf, "%d\n", *margin_table[mattr->id]);
+	for (i = 0; i < ARRAY_SIZE(wonderful_domains); i++) {
+		if (!strcmp(wonderful_domains[i].name, name))
+			return wonderful_domains[i].id;
+	}
+	return MARGIN_MAX;
 }
 
-static ssize_t wonderful_margin_store(struct kobject *kobj,
-				      struct kobj_attribute *attr,
-				      const char *buf, size_t count)
+static ssize_t wonderful_fvmap_list_domains(char *buf, size_t size)
 {
-	struct wonderful_margin_attr *mattr =
-		container_of(attr, struct wonderful_margin_attr, attr);
-	int val;
+	ssize_t len = 0;
+	int i;
 
-	if (mattr->id >= MARGIN_MAX || !margin_table[mattr->id])
-		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(wonderful_domains); i++) {
+		if (!margin_table[wonderful_domains[i].id])
+			continue;
+		len += scnprintf(buf + len, size - len, "%s\n",
+				 wonderful_domains[i].name);
+	}
+	return len;
+}
 
-	if (kstrtoint(buf, 10, &val))
+static ssize_t wonderful_fvmap_get_all_margins(char *buf, size_t size)
+{
+	ssize_t len = 0;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(wonderful_domains); i++) {
+		enum margin_id id = wonderful_domains[i].id;
+
+		if (!margin_table[id])
+			continue;
+		len += scnprintf(buf + len, size - len, "%s=%d\n",
+				 wonderful_domains[i].name, *margin_table[id]);
+	}
+	return len;
+}
+
+static int wonderful_fvmap_set_margin(const char *domain, int val, int *actual)
+{
+	enum margin_id id = wonderful_find_domain(domain);
+
+	if (id >= MARGIN_MAX || !margin_table[id])
 		return -EINVAL;
 
 	/*
@@ -339,159 +381,65 @@ static ssize_t wonderful_margin_store(struct kobject *kobj,
 		return -EINVAL;
 
 	val = (val / STEP_UV) * STEP_UV;
-	*margin_table[mattr->id] = val;
-	cal_dfs_set_volt_margin(mattr->id | ACPM_VCLK_TYPE, val);
+	*margin_table[id] = val;
+	cal_dfs_set_volt_margin(id | ACPM_VCLK_TYPE, val);
+	if (actual)
+		*actual = val;
 
-	return count;
+	return 0;
 }
 
-static ssize_t wonderful_fv_table_show(struct kobject *kobj,
-				       struct kobj_attribute *attr, char *buf)
+static ssize_t wonderful_fvmap_get_fv_table(const char *domain,
+					    char *buf, size_t size)
 {
-	struct wonderful_margin_attr *mattr =
-		container_of(attr, struct wonderful_margin_attr, attr);
+	enum margin_id id = wonderful_find_domain(domain);
 	struct fvmap_header *hdr = fvmap_base;
 	struct rate_volt_header *boot_tbl;
 	struct rate_volt_header __iomem *sram_tbl;
 	unsigned int vclk_id;
-	int size, j;
+	int count, j;
 	ssize_t len = 0;
 
+	if (id >= MARGIN_MAX)
+		return -EINVAL;
 	if (!fvmap_base || !sram_fvmap_base)
 		return -ENODEV;
 
-	size = cmucal_get_list_size(ACPM_VCLK_TYPE);
-	if (mattr->id >= size)
+	count = cmucal_get_list_size(ACPM_VCLK_TYPE);
+	if (id >= count)
 		return -EINVAL;
 
-	vclk_id = mattr->id | ACPM_VCLK_TYPE;
-	boot_tbl = fvmap_base + hdr[mattr->id].o_ratevolt;
-	sram_tbl = sram_fvmap_base + hdr[mattr->id].o_ratevolt;
+	vclk_id = id | ACPM_VCLK_TYPE;
+	boot_tbl = fvmap_base + hdr[id].o_ratevolt;
+	sram_tbl = sram_fvmap_base + hdr[id].o_ratevolt;
 
-	len += sysfs_emit_at(buf, len, "min_khz=%u max_khz=%u margin_uv=%d\n",
-			     vclk_get_min_freq(vclk_id),
-			     vclk_get_max_freq(vclk_id),
-			     margin_table[mattr->id] ? *margin_table[mattr->id] : 0);
+	len += scnprintf(buf + len, size - len, "min_khz=%u max_khz=%u margin_uv=%d\n",
+			 vclk_get_min_freq(vclk_id),
+			 vclk_get_max_freq(vclk_id),
+			 margin_table[id] ? *margin_table[id] : 0);
 
-	for (j = 0; j < hdr[mattr->id].num_of_lv; j++) {
+	for (j = 0; j < hdr[id].num_of_lv && len < (ssize_t)size - 1; j++) {
 		u32 sram_volt = readl_relaxed(&sram_tbl->table[j].volt);
 
-		len += sysfs_emit_at(buf, len, "%u %u %u\n",
-				     boot_tbl->table[j].rate,
-				     boot_tbl->table[j].volt,
-				     sram_volt);
+		len += scnprintf(buf + len, size - len, "%u %u %u\n",
+				 boot_tbl->table[j].rate,
+				 boot_tbl->table[j].volt,
+				 sram_volt);
 	}
 
 	return len;
 }
 
-static ssize_t wonderful_info_show(struct kobject *kobj,
-				   struct kobj_attribute *attr, char *buf)
+static const struct wonderful_fvmap_ops wonderful_ops = {
+	.list_domains = wonderful_fvmap_list_domains,
+	.get_all_margins = wonderful_fvmap_get_all_margins,
+	.set_margin = wonderful_fvmap_set_margin,
+	.get_fv_table = wonderful_fvmap_get_fv_table,
+};
+
+static void fvmap_supercall_init(void)
 {
-	return sysfs_emit(buf,
-		"soc=zumapro\n"
-		"step_uv=%d\n"
-		"min_margin_uv=%d\n"
-		"max_margin_uv=%d\n"
-		"domains=lit mid big dsu bci g3d g3dl2 mif int tpu disp cam intcam tnr mfc bw\n",
-		STEP_UV, FVMAP_MARGIN_MIN_UV, FVMAP_MARGIN_MAX_UV);
-}
-
-static struct kobj_attribute wonderful_info_attr =
-	__ATTR(info, 0444, wonderful_info_show, NULL);
-
-#define DEFINE_WONDERFUL_DOMAIN(__name, __id)				\
-static struct wonderful_margin_attr w_margin_##__name = {		\
-	.attr = __ATTR(__name, 0644, wonderful_margin_show,		\
-		       wonderful_margin_store),				\
-	.id = __id,							\
-};									\
-static struct wonderful_margin_attr w_fv_##__name = {			\
-	.attr = __ATTR(__name, 0444, wonderful_fv_table_show, NULL),	\
-	.id = __id,							\
-}
-
-DEFINE_WONDERFUL_DOMAIN(lit, MARGIN_LIT);
-DEFINE_WONDERFUL_DOMAIN(mid, MARGIN_MID);
-DEFINE_WONDERFUL_DOMAIN(big, MARGIN_BIG);
-DEFINE_WONDERFUL_DOMAIN(dsu, MARGIN_DSU);
-DEFINE_WONDERFUL_DOMAIN(bci, MARGIN_BCI);
-DEFINE_WONDERFUL_DOMAIN(g3d, MARGIN_G3D);
-DEFINE_WONDERFUL_DOMAIN(g3dl2, MARGIN_G3DL2);
-DEFINE_WONDERFUL_DOMAIN(mif, MARGIN_MIF);
-DEFINE_WONDERFUL_DOMAIN(int, MARGIN_INT);
-DEFINE_WONDERFUL_DOMAIN(tpu, MARGIN_TPU);
-DEFINE_WONDERFUL_DOMAIN(disp, MARGIN_DISP);
-DEFINE_WONDERFUL_DOMAIN(cam, MARGIN_CAM);
-DEFINE_WONDERFUL_DOMAIN(intcam, MARGIN_INTCAM);
-DEFINE_WONDERFUL_DOMAIN(tnr, MARGIN_TNR);
-DEFINE_WONDERFUL_DOMAIN(mfc, MARGIN_MFC);
-DEFINE_WONDERFUL_DOMAIN(bw, MARGIN_BW);
-
-static struct attribute *wonderful_margin_attrs[] = {
-	&w_margin_lit.attr.attr,
-	&w_margin_mid.attr.attr,
-	&w_margin_big.attr.attr,
-	&w_margin_dsu.attr.attr,
-	&w_margin_bci.attr.attr,
-	&w_margin_g3d.attr.attr,
-	&w_margin_g3dl2.attr.attr,
-	&w_margin_mif.attr.attr,
-	&w_margin_int.attr.attr,
-	&w_margin_tpu.attr.attr,
-	&w_margin_disp.attr.attr,
-	&w_margin_cam.attr.attr,
-	&w_margin_intcam.attr.attr,
-	&w_margin_tnr.attr.attr,
-	&w_margin_mfc.attr.attr,
-	&w_margin_bw.attr.attr,
-	NULL,
-};
-
-static const struct attribute_group wonderful_margin_group = {
-	.name = "volt_margin",
-	.attrs = wonderful_margin_attrs,
-};
-
-static struct attribute *wonderful_fv_attrs[] = {
-	&w_fv_lit.attr.attr,
-	&w_fv_mid.attr.attr,
-	&w_fv_big.attr.attr,
-	&w_fv_dsu.attr.attr,
-	&w_fv_bci.attr.attr,
-	&w_fv_g3d.attr.attr,
-	&w_fv_g3dl2.attr.attr,
-	&w_fv_mif.attr.attr,
-	&w_fv_int.attr.attr,
-	&w_fv_tpu.attr.attr,
-	&w_fv_disp.attr.attr,
-	&w_fv_cam.attr.attr,
-	&w_fv_intcam.attr.attr,
-	&w_fv_tnr.attr.attr,
-	&w_fv_mfc.attr.attr,
-	&w_fv_bw.attr.attr,
-	NULL,
-};
-
-static const struct attribute_group wonderful_fv_group = {
-	.name = "fv_tables",
-	.attrs = wonderful_fv_attrs,
-};
-
-static void fvmap_sysfs_init(void)
-{
-	struct kobject *kobj;
-
-	kobj = kobject_create_and_add("wonderful", kernel_kobj);
-	if (!kobj)
-		return;
-
-	if (sysfs_create_file(kobj, &wonderful_info_attr.attr))
-		pr_warn("%s: failed to create info sysfs\n", __func__);
-	if (sysfs_create_group(kobj, &wonderful_margin_group))
-		pr_warn("%s: failed to create volt_margin sysfs\n", __func__);
-	if (sysfs_create_group(kobj, &wonderful_fv_group))
-		pr_warn("%s: failed to create fv_tables sysfs\n", __func__);
+	wonderful_register_fvmap_ops(&wonderful_ops);
 }
 
 int fvmap_init(void __iomem *sram_base)
@@ -507,7 +455,7 @@ int fvmap_init(void __iomem *sram_base)
 
 	margin_table_init();
 	fvmap_copy_from_sram(map_base, sram_base);
-	fvmap_sysfs_init();
+	fvmap_supercall_init();
 
 	de = debugfs_create_dir("fvmap_margin", 0);
 	if (IS_ERR_OR_NULL(de))
