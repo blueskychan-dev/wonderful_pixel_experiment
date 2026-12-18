@@ -2519,6 +2519,14 @@ void kvm_arch_exit(void)
 	kvm_unregister_perf_callbacks();
 }
 
+/*
+ * Wonderful Kernel: patchable 16-byte marker in .data so Wonderful Kernel
+ * Manager can switch pKVM <-> standard nVHE inside boot.img without modifying
+ * vendor_boot (keeping stock AVB / dm-verity intact). Byte 13: '0' = stock
+ * pKVM, '1' = override protected -> nVHE for QEMU compatibility.
+ */
+__visible char wonderful_pkvm_override[16] __used __section(".data") = "WND_PKVM_OFF=0\0";
+
 static int __init early_kvm_mode_cfg(char *arg)
 {
 	if (!arg)
@@ -2535,6 +2543,15 @@ static int __init early_kvm_mode_cfg(char *arg)
 	}
 
 	if (strcmp(arg, "protected") == 0) {
+		const char *ov = wonderful_pkvm_override;
+
+		asm volatile("" : "+r"(ov));
+		if (READ_ONCE(ov[13]) == '1') {
+			if (!WARN_ON(is_kernel_in_hyp_mode()))
+				kvm_mode = KVM_MODE_DEFAULT;
+			pr_info("wonderful: overriding kvm-arm.mode=protected -> nvhe\n");
+			return 0;
+		}
 		if (!is_kernel_in_hyp_mode())
 			kvm_mode = KVM_MODE_PROTECTED;
 		else
