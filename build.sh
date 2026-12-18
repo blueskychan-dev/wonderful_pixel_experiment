@@ -141,12 +141,14 @@ SIGN_KEY="${WONDERFUL_SIGNING_KEY:-${HOME}/.config/wonderful/signing.key}"
 SIGN_KEY_ID="${WONDERFUL_KEY_ID:-blueskychan-dev}"
 BUILD_SIG=""
 if [[ -f "${SIGN_KEY}" ]]; then
-    CANON_PAYLOAD="$(printf 'build_date=%s\nchannel=%s\ncommit=%s\ndeveloper=%s\ndevice=%s\ngithub=%s\nvariant=%s\nversion=%s\n' \
-        "${BUILD_DATE}" "${BUILD_CHAN}" "${BUILD_SHA}" "${BUILD_DEV}" "${BUILD_DEV_TARGET}" "${BUILD_GH}" "${BUILD_VAR}" "${BUILD_VER}")"
     if command -v openssl >/dev/null 2>&1; then
-        BUILD_SIG="$(printf '%s' "${CANON_PAYLOAD}" | openssl dgst -sha256 -sign "${SIGN_KEY}" | base64 -w0)"
+        BUILD_SIG="$(printf 'build_date=%s\nchannel=%s\ncommit=%s\ndeveloper=%s\ndevice=%s\ngithub=%s\nvariant=%s\nversion=%s\n' \
+            "${BUILD_DATE}" "${BUILD_CHAN}" "${BUILD_SHA}" "${BUILD_DEV}" "${BUILD_DEV_TARGET}" "${BUILD_GH}" "${BUILD_VAR}" "${BUILD_VER}" \
+            | openssl dgst -sha256 -sign "${SIGN_KEY}" | base64 -w0)"
     elif command -v nix-shell >/dev/null 2>&1; then
-        BUILD_SIG="$(printf '%s' "${CANON_PAYLOAD}" | nix-shell -p openssl --run "openssl dgst -sha256 -sign '${SIGN_KEY}' | base64 -w0")"
+        BUILD_SIG="$(printf 'build_date=%s\nchannel=%s\ncommit=%s\ndeveloper=%s\ndevice=%s\ngithub=%s\nvariant=%s\nversion=%s\n' \
+            "${BUILD_DATE}" "${BUILD_CHAN}" "${BUILD_SHA}" "${BUILD_DEV}" "${BUILD_DEV_TARGET}" "${BUILD_GH}" "${BUILD_VAR}" "${BUILD_VER}" \
+            | nix-shell -p openssl --run "openssl dgst -sha256 -sign '${SIGN_KEY}' | base64 -w0")"
     fi
 fi
 {
