@@ -129,7 +129,7 @@ fi
 echo "==> Generating embedded root-only build_info header..."
 BUILD_SHA="$(git -C "${ROOT_DIR}" rev-parse --short=8 HEAD 2>/dev/null || echo nogit)"
 BUILD_DATE="$(date '+%Y-%m-%d %H:%M %z')"
-BUILD_VER="${WONDERFUL_VERSION:-2.6.0}"
+BUILD_VER="${WONDERFUL_VERSION:-2.6.1}"
 BUILD_CHAN="${WONDERFUL_CHANNEL:-experimental}"
 BUILD_DEV="${WONDERFUL_DEVELOPER:-Phapoom Saksri}"
 BUILD_GH="${WONDERFUL_GITHUB:-blueskychan-dev}"
